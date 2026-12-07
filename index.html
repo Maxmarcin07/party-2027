@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="de"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Du bist eingeladen!</title>
+<link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+</head><body><div class="wrap">
+
+<div class="hero">
+  <div class="mute">🎉 Du bist eingeladen zu</div>
+  <h1 id="title">…</h1>
+  <div class="cd" id="cd"></div>
+  <p id="desc" class="mute"></p>
+</div>
+
+<div class="card"><div class="info">
+  <div>📅 <b id="date"></b></div><div>📍 <b id="loc"></b></div><div id="dressBox">👗 <b id="dress"></b></div><div>👥 <b id="count">0</b> Zusagen</div>
+</div></div>
+
+<div class="card" id="rsvp">
+  <h2>✋ Bist du dabei?</h2>
+  <div id="rsvpForm">
+    <input id="rName" placeholder="Dein Name" maxlength="60">
+    <select id="rPlus"><option value="0">Ich komme allein</option><option value="1">+1 Begleitung</option><option value="2">+2 Begleitungen</option></select>
+    <input id="rSong" placeholder="🎵 Dein Wunschlied (optional)" maxlength="120">
+    <button id="rBtn">Ich bin dabei! 🎉</button>
+  </div>
+  <div id="ticket" style="display:none;text-align:center">
+    <p>Dein Ticket, <b id="tName"></b> 🎟️</p>
+    <div class="qr" id="qr"></div>
+    <p class="mute">Zeig diesen QR-Code am Einlass. Er ist auf diesem Handy gespeichert – mach sicherheitshalber einen Screenshot!</p>
+  </div>
+</div>
+
+<div class="card"><h2>🎵 Wunschlieder</h2><div class="list" id="songs"><p class="mute">Noch keine Wünsche.</p></div></div>
+
+<div class="card"><h2>💬 Nachrichten</h2>
+  <div class="row"><input id="mName" placeholder="Name" style="flex:1" maxlength="60"></div>
+  <textarea id="mText" rows="2" placeholder="Schreib was an alle…" maxlength="500"></textarea>
+  <button id="mBtn">Senden</button>
+  <div class="list" id="msgs" style="margin-top:12px"></div>
+</div>
+
+<div class="card"><h2>📸 Fotos</h2>
+  <p class="mute">Lad deine Bilder von der Party hoch – alle können sie sehen.</p>
+  <input type="file" id="pFile" accept="image/*" multiple style="display:none">
+  <button id="pBtn">Fotos hochladen</button> <span id="pStat" class="mute"></span>
+  <div class="gal" id="gal" style="margin-top:12px"></div>
+</div>
+<p class="mute" style="text-align:center;font-size:13px">Mit Fotos und Nachrichten erklärst du dich einverstanden, dass alle Gäste sie sehen.</p>
+</div>
+<div id="lightbox" onclick="this.style.display='none'"><img id="lbImg" alt=""></div>
+
+<script>
+const C=window.PARTY_CONFIG, sb=supabase.createClient(C.url,C.key);
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ls={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
+const when=d=>new Date(d).toLocaleString('de-DE',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+let S={};
+
+async function loadSettings(){
+  const {data}=await sb.from('settings').select('*').single(); if(!data)return; S=data;
+  document.title=S.title+' – Einladung';
+  $('#title').textContent=S.title; $('#desc').textContent=S.description||'';
+  $('#date').textContent=new Date(S.date).toLocaleString('de-DE',{weekday:'long',day:'2-digit',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'})+' Uhr';
+  $('#loc').textContent=S.location||'wird noch bekannt gegeben';
+  $('#dress').textContent=S.dresscode; $('#dressBox').style.display=S.dresscode?'':'none';
+  if(!S.rsvp_open&&!ls.get('ticket'))$('#rsvpForm').innerHTML='<p class="mute">Die Anmeldung ist geschlossen.</p>';
+}
+function tick(){if(!S.date)return;let ms=new Date(S.date)-Date.now();
+  if(ms<=0){$('#cd').innerHTML='<h2>🎉 Die Party läuft!</h2>';return}
+  const u=[[864e5,'Tage'],[36e5,'Std'],[6e4,'Min'],[1e3,'Sek']].map(([d,l])=>{const v=Math.floor(ms/d);ms-=v*d;return `<div><b>${v}</b><span>${l}</span></div>`});
+  $('#cd').innerHTML=u.join('')}
+async function loadSongs(){const {data}=await sb.rpc('public_songs');
+  if(data?.length)$('#songs').innerHTML=data.map(s=>`<div>🎵 <b>${esc(s.song)}</b> <span class="mute">– gewünscht von ${esc(s.name)}</span></div>`).join('');
+  const {data:c}=await sb.rpc('guest_count'); $('#count').textContent=c??0}
+async function loadMsgs(){const {data}=await sb.from('messages').select('*').order('created_at',{ascending:false}).limit(100);
+  $('#msgs').innerHTML=(data||[]).map(m=>`<div><b>${esc(m.name)}</b> <span class="mute" style="font-size:12px">${when(m.created_at)}</span><br>${esc(m.text)}</div>`).join('')||'<p class="mute">Noch keine Nachrichten.</p>'}
+async function loadPhotos(){const {data}=await sb.from('photos').select('*').order('created_at',{ascending:false}).limit(200);
+  $('#gal').innerHTML=(data||[]).map(p=>{const u=sb.storage.from('photos').getPublicUrl(p.path).data.publicUrl;return `<img loading="lazy" src="${esc(u)}" alt="Foto von ${esc(p.name)}" title="${esc(p.name)}">`}).join('')||'<p class="mute">Noch keine Fotos.</p>';
+  $('#gal').querySelectorAll('img').forEach(i=>i.onclick=()=>{$('#lbImg').src=i.src;$('#lightbox').style.display='flex'})}
+
+function showTicket(id,name){$('#rsvpForm').style.display='none';$('#ticket').style.display='';$('#tName').textContent=name;$('#qr').innerHTML='';
+  new QRCode($('#qr'),{text:'PARTY:'+id,width:220,height:220});
+  if(!$('#mName').value)$('#mName').value=name}
+
+$('#rBtn').onclick=async()=>{const name=$('#rName').value.trim();if(!name)return alert('Bitte gib deinen Namen ein.');
+  $('#rBtn').disabled=true;const id=crypto.randomUUID();
+  const {error}=await sb.from('guests').insert({id,name,plus:+$('#rPlus').value,song:$('#rSong').value.trim()||null});
+  $('#rBtn').disabled=false;if(error)return alert('Hat nicht geklappt: '+error.message);
+  ls.set('ticket',id);ls.set('ticketName',name);showTicket(id,name);loadSongs()};
+
+$('#mBtn').onclick=async()=>{const name=$('#mName').value.trim(),text=$('#mText').value.trim();if(!name||!text)return alert('Name und Nachricht eingeben.');
+  $('#mBtn').disabled=true;const {error}=await sb.from('messages').insert({name,text});$('#mBtn').disabled=false;
+  if(error)return alert(error.message);$('#mText').value='';loadMsgs()};
+
+$('#pBtn').onclick=()=>$('#pFile').click();
+async function shrink(file){const img=await createImageBitmap(file);const sc=Math.min(1,1600/Math.max(img.width,img.height));
+  const c=document.createElement('canvas');c.width=img.width*sc;c.height=img.height*sc;c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+  return new Promise(r=>c.toBlob(r,'image/jpeg',.85))}
+$('#pFile').onchange=async e=>{const files=[...e.target.files];const name=$('#mName').value.trim()||ls.get('ticketName')||'Gast';
+  for(let i=0;i<files.length;i++){$('#pStat').textContent=`Lade ${i+1}/${files.length}…`;
+    try{const blob=await shrink(files[i]);const path=Date.now()+'-'+crypto.randomUUID()+'.jpg';
+      const up=await sb.storage.from('photos').upload(path,blob,{contentType:'image/jpeg'});if(up.error)throw up.error;
+      await sb.from('photos').insert({name,path})}catch(err){alert('Foto fehlgeschlagen: '+(err.message||err))}}
+  $('#pStat').textContent='Fertig ✔';e.target.value='';loadPhotos()};
+
+(async()=>{await loadSettings();tick();setInterval(tick,1000);
+  const t=ls.get('ticket');if(t){const {data}=await sb.rpc('my_ticket',{t});if(data?.length)showTicket(t,data[0].name)}
+  loadSongs();loadMsgs();loadPhotos();
+  setInterval(()=>{loadMsgs();loadSongs()},20000)})();
+</script>
+</body></html>

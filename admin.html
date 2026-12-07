@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="de"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Party-Admin</title>
+<link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+</head><body><div class="wrap" id="app"></div>
+<script>
+const C=window.PARTY_CONFIG, sb=supabase.createClient(C.url,C.key);
+const $=s=>document.querySelector(s), app=$('#app');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ss={get(k){try{return sessionStorage.getItem(k)}catch{return null}},set(k,v){try{sessionStorage.setItem(k,v)}catch{}}};
+let PIN=ss.get('pin'), tab='einstellungen', scanner=null;
+const inviteLink=()=>location.href.replace(/admin\.html.*$/,'');
+
+function login(){app.innerHTML=`<div class="card" style="max-width:360px;margin:60px auto"><h2>🔐 Party-Admin</h2>
+  <input id="pw" type="password" placeholder="Admin-Passwort"><button id="go">Einloggen</button></div>`;
+  const go=async()=>{const p=$('#pw').value;const {data}=await sb.rpc('is_admin',{p});if(!data)return alert('Falsches Passwort');PIN=p;ss.set('pin',p);main()};
+  $('#go').onclick=go;$('#pw').onkeydown=e=>e.key==='Enter'&&go()}
+
+async function main(){if(scanner){try{await scanner.stop()}catch{}scanner=null}
+  app.innerHTML=`<div class="row" style="justify-content:space-between"><h1 style="font-size:32px">Party-Admin</h1><a href="${esc(inviteLink())}" target="_blank" style="color:var(--acc)">Einladung ansehen ↗</a></div>
+  <div class="card"><b>Einladungslink für alle Gäste:</b><div class="row" style="margin-top:8px"><input id="link" readonly value="${esc(inviteLink())}" style="flex:1;margin:0"><button class="sm" id="cp">Kopieren</button>
+  <a class="sm" href="https://wa.me/?text=${encodeURIComponent('Du bist zu meiner Party eingeladen! 🎉 Sag hier zu: '+inviteLink())}" target="_blank"><button class="sm ghost">WhatsApp</button></a></div></div>
+  <div class="tabs">${[['einstellungen','⚙️ Einstellungen'],['gaeste','👥 Gäste'],['tuer','🚪 Einlass'],['inhalte','💬 Nachrichten & Fotos']].map(([k,v])=>`<button class="${tab===k?'on':''}" data-t="${k}">${v}</button>`).join('')}</div><div id="pane"></div>`;
+  app.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t;main()});
+  $('#cp').onclick=()=>navigator.clipboard.writeText(inviteLink()).then(()=>alert('Link kopiert!'));
+  ({einstellungen,gaeste,tuer,inhalte})[tab]()}
+
+async function einstellungen(){const {data:s}=await sb.from('settings').select('*').single();
+  const local=new Date(new Date(s.date)-new Date(s.date).getTimezoneOffset()*6e4).toISOString().slice(0,16);
+  $('#pane').innerHTML=`<div class="card"><h2>Party-Einstellungen</h2>
+  <label class="mute">Name der Party</label><input id="title" value="${esc(s.title)}">
+  <label class="mute">Datum & Uhrzeit</label><input id="date" type="datetime-local" value="${local}">
+  <label class="mute">Ort / Adresse</label><input id="location" value="${esc(s.location)}">
+  <label class="mute">Dresscode</label><input id="dresscode" value="${esc(s.dresscode)}">
+  <label class="mute">Beschreibung für die Gäste</label><textarea id="description" rows="3">${esc(s.description)}</textarea>
+  <label class="mute">Max. Gäste (0 = unbegrenzt)</label><input id="max_guests" type="number" value="${s.max_guests||0}">
+  <label class="row" style="margin-bottom:12px"><input id="rsvp_open" type="checkbox" ${s.rsvp_open?'checked':''} style="width:auto;margin:0"> Anmeldung offen</label>
+  <button id="save">Speichern</button></div>`;
+  $('#save').onclick=async()=>{const v=id=>$('#'+id).value;
+    const {error}=await sb.rpc('admin_save_settings',{p:PIN,s:{title:v('title'),date:new Date(v('date')).toISOString(),location:v('location'),dresscode:v('dresscode'),description:v('description'),max_guests:+v('max_guests')||0,rsvp_open:$('#rsvp_open').checked}});
+    alert(error?'Fehler: '+error.message:'Gespeichert ✔ – die Einladung zeigt jetzt die neuen Infos.')}}
+
+async function gaeste(){const {data:g,error}=await sb.rpc('admin_guests',{p:PIN});if(error)return($('#pane').textContent=error.message);
+  const total=g.reduce((a,x)=>a+1+x.plus,0),inn=g.filter(x=>x.checked_in_at).reduce((a,x)=>a+1+x.plus,0);
+  $('#pane').innerHTML=`<div class="card"><h2>${total} Personen zugesagt · ${inn} eingelassen</h2><table><tr><th>Name</th><th>+</th><th>Wunschlied</th><th>Einlass</th><th></th></tr>
+  ${g.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.plus||''}</td><td class="mute">${esc(x.song)}</td><td>${x.checked_in_at?'<span class="ok">✔</span>':'–'}</td><td><button class="sm ghost" data-del="${x.id}">✕</button></td></tr>`).join('')||'<tr><td colspan=5 class="mute">Noch keine Zusagen.</td></tr>'}</table></div>`;
+  $('#pane').querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Gast löschen? Sein Ticket wird ungültig.'))return;await sb.rpc('admin_delete',{p:PIN,kind:'guest',item:b.dataset.del});gaeste()})}
+
+function tuer(){let busy=false;
+  $('#pane').innerHTML=`<div class="card"><h2>🚪 Einlass-Scanner</h2><p class="mute">Türsteher öffnen diese Admin-Seite auf dem Handy, loggen sich mit dem Passwort ein und scannen hier die Tickets.</p>
+  <button id="st">📷 Kamera starten</button><div id="reader" style="max-width:420px;margin:12px auto 0"></div><div id="res"></div></div>`;
+  const show=(t,bg)=>{$('#res').innerHTML=`<div class="result" style="background:${bg}">${t}</div>`;navigator.vibrate?.(100)};
+  const check=async text=>{if(busy)return;busy=true;setTimeout(()=>busy=false,2500);
+    const m=/^PARTY:([0-9a-f-]{36})$/i.exec(text.trim());if(!m)return show('❌ Kein gültiges Ticket','#5c1020');
+    const {data,error}=await sb.rpc('admin_checkin',{p:PIN,t:m[1]});if(error)return show('Fehler: '+esc(error.message),'#5c1020');
+    if(data.status==='ok')show(`✅ EINLASS<br>${esc(data.name)}${data.plus?` +${data.plus}`:''}`,'#0f4d2a');
+    else if(data.status==='already')show(`⚠️ SCHON DRIN<br>${esc(data.name)} seit ${new Date(data.at).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})}`,'#5c4410');
+    else show('❌ Ticket ungültig','#5c1020')};
+  $('#st').onclick=async()=>{if(scanner){await scanner.stop();scanner=null;$('#st').textContent='📷 Kamera starten';return}
+    scanner=new Html5Qrcode('reader');try{await scanner.start({facingMode:'environment'},{fps:10,qrbox:240},check);$('#st').textContent='⏹ Stopp'}
+    catch{scanner=null;alert('Kamera nicht verfügbar – Zugriff im Browser erlauben.')}}}
+
+async function inhalte(){const [{data:m},{data:p}]=await Promise.all([sb.from('messages').select('*').order('created_at',{ascending:false}),sb.from('photos').select('*').order('created_at',{ascending:false})]);
+  $('#pane').innerHTML=`<div class="card"><h2>💬 Nachrichten</h2><div class="list">${(m||[]).map(x=>`<div class="row" style="justify-content:space-between"><span><b>${esc(x.name)}:</b> ${esc(x.text)}</span><button class="sm ghost" data-k="message" data-i="${x.id}">Löschen</button></div>`).join('')||'<p class="mute">Keine.</p>'}</div></div>
+  <div class="card"><h2>📸 Fotos</h2><div class="gal">${(p||[]).map(x=>`<div><img src="${esc(sb.storage.from('photos').getPublicUrl(x.path).data.publicUrl)}" alt=""><button class="sm ghost" style="width:100%;margin-top:4px" data-k="photo" data-i="${x.id}">Löschen</button></div>`).join('')||'<p class="mute">Keine.</p>'}</div></div>`;
+  $('#pane').querySelectorAll('[data-k]').forEach(b=>b.onclick=async()=>{if(!confirm('Wirklich löschen?'))return;await sb.rpc('admin_delete',{p:PIN,kind:b.dataset.k,item:b.dataset.i});inhalte()})}
+
+PIN?main():login();
+</script>
+</body></html>
